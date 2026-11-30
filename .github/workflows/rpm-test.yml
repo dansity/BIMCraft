@@ -1,0 +1,33 @@
+# Test build only, on the fork: an x86_64 RPM of this branch for trying it on a Linux machine. Not for the upstream repository.
+name: Test RPM
+
+on:
+  push:
+    branches: ["test/rpm-*"]
+  workflow_dispatch:
+
+jobs:
+  rpm:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        timeout-minutes: 30
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libwayland-dev libx11-dev \
+            libxrandr-dev libxi-dev libgl1-mesa-dev desktop-file-utils appstream rpm
+          packaging/linux/install-nfpm.sh amd64
+      - name: Rust
+        run: rustup update stable && rustup default stable
+      - name: Build and package
+        env:
+          BIMCRAFT_VERSION: 0.12.0.params1
+        run: packaging/linux/package.sh --formats "rpm"
+      - name: Check
+        run: rpm -qip dist/release/*.rpm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bimcraft-params-rpm-x86_64
+          path: dist/release/*.rpm
+          if-no-files-found: error
