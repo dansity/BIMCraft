@@ -22,7 +22,7 @@ jobs:
         run: rustup update stable && rustup default stable
       - name: Build and package
         env:
-          BIMCRAFT_VERSION: 0.12.0.perf3d
+          BIMCRAFT_VERSION: 0.12.0.perf3d13
         run: packaging/linux/package.sh --formats "rpm"
       - name: Check
         run: rpm -qip dist/release/*.rpm
