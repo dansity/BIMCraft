@@ -12,7 +12,8 @@
 #   work branches only).
 # - A test that runs for more than a few minutes on its own goes in `sweeps` or `oracles` and in `SLOW_TESTS`, not at the end of the
 #   matrix job, where the hostile sweep ran alone for 49 minutes. Each command or payload added to it makes it longer.
-# - A new job that builds the workspace restores the matrix job's cache (`shared-key: fast-check`, `save-if: false`) and saves none.
+# - A new job that builds the workspace restores a matrix job's cache (`shared-key: fast-core-check` for the core alone, `fast-check` for the rest;
+#   `save-if: false`) and saves none.
 name: CI
 
 on:
@@ -41,14 +42,15 @@ concurrency:
 
 jobs:
   # What the matrix below runs. A pull request leaves out the core's tests on Windows and macOS (`part: core`): Linux runs them, and a
-  # push to main or to an IPedrax-Test/** branch runs all five, so a break that only Windows or macOS shows waits for that push and
+  # push to main or to an IPedrax-Test/** branch runs all six, so a break that only Windows or macOS shows waits for that push and
   # not for the pull request (the maintainer replays a contributor's pull request on such a branch before it goes in). macOS took 70
   # minutes and Windows 84 with both halves in one job (2026-12-20), and the build is CPU-bound all the way, so two jobs on separate
   # runners finish sooner than one.
   #
-  # - Linux: the oldest Ubuntu runner, as the release workflow's Linux job. No debug info, as the others (ci/fast-build.toml). It leaves
-  #   out the four tests that run longest (`SLOW_TESTS`), which `sweeps` and `oracles` run beside it. Before that a run took 120 to 163
-  #   minutes. The rest of the job takes about 55 minutes, so 150 is for a runner 1.5 times slower in every step.
+  # - Linux: the oldest Ubuntu runner, as the release workflow's Linux job. No debug info, as the others (ci/fast-build.toml). `core` leaves
+  #   out the four tests that run longest (`SLOW_TESTS`), which `sweeps` and `oracles` run beside it. In two halves as the others, and
+  #   both for a pull request too: in one job the desktop's tests waited for the core's, 114 and 123 minutes on 2026-12-27 (30 to
+  #   build, 43 for the core's unit tests, the rest after them).
   # - Windows and macOS compile slowly (Windows 32 minutes, macOS 35, Linux 13). Their timings are kept (below), so a slow run shows
   #   what is left to cut. `core` also leaves out the four tests (they check the model's logic, not the platform); `rest` builds the
   #   core optimised to link the desktop against it, and runs everything else. The halves have a cache each, because `-p bimcraft-core`
@@ -68,13 +70,14 @@ jobs:
           PULL_REQUEST: ${{ github.event_name == 'pull_request' }}
         run: |
           matrix='[
-            {"name": "Linux", "runner": "ubuntu-22.04", "timeout": 150, "scope": "--workspace", "skip": true, "cache": "fast", "test_flags": "--config ci/fast-build.toml"},
+            {"name": "Linux (core)", "runner": "ubuntu-22.04", "timeout": 120, "part": "core", "scope": "-p bimcraft-core", "skip": true, "cache": "fast-core", "test_flags": "--config ci/fast-build.toml"},
+            {"name": "Linux (the rest)", "runner": "ubuntu-22.04", "timeout": 120, "part": "rest", "scope": "--workspace --exclude bimcraft-core", "skip": false, "cache": "fast", "test_flags": "--config ci/fast-build.toml"},
             {"name": "Windows (core)", "runner": "windows-latest", "timeout": 120, "part": "core", "scope": "-p bimcraft-core", "skip": true, "cache": "fast-core", "test_flags": "--config ci/fast-build.toml --timings"},
             {"name": "Windows (the rest)", "runner": "windows-latest", "timeout": 120, "part": "rest", "scope": "--workspace --exclude bimcraft-core", "skip": false, "cache": "fast", "test_flags": "--config ci/fast-build.toml --timings"},
             {"name": "macOS (core)", "runner": "macos-15", "timeout": 120, "part": "core", "scope": "-p bimcraft-core", "skip": true, "cache": "fast-core", "test_flags": "--config ci/fast-build.toml --timings"},
             {"name": "macOS (the rest)", "runner": "macos-15", "timeout": 120, "part": "rest", "scope": "--workspace --exclude bimcraft-core", "skip": false, "cache": "fast", "test_flags": "--config ci/fast-build.toml --timings"}
           ]'
-          echo "matrix=$(jq -c --argjson pr "$PULL_REQUEST" 'map(select(($pr | not) or .part != "core"))' <<< "$matrix")" >> "$GITHUB_OUTPUT"
+          echo "matrix=$(jq -c --argjson pr "$PULL_REQUEST" 'map(select(($pr | not) or .part != "core" or (.name | startswith("Linux"))))' <<< "$matrix")" >> "$GITHUB_OUTPUT"
 
   check:
     name: ${{ matrix.name }}
@@ -94,7 +97,7 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL && df -h /
 
-      # The core's unit tests take rustc 13 GB to compile, and the desktop compiles beside them: on 2026-12-27 the runner (16 GB)
+      # The core's unit tests take rustc 13 GB to compile, and other crates compile beside them: on 2026-12-27 the runner (16 GB)
       # was shut down over it (exit code 143, no test's name). Swap carries the peak, as it does on macOS's 7 GB.
       - name: Swap
         if: runner.os == 'Linux'
@@ -133,11 +136,11 @@ jobs:
           cache-on-failure: true
 
       - name: Format
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.part != 'core'
         run: cargo fmt --check
 
       - name: Translation catalogs
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.part != 'core'
         run: cargo i18n check
 
       - name: Clippy
@@ -173,7 +176,7 @@ jobs:
   # in the core's unit tests, so these build only those. The sweep is shared out between four jobs (`SWEEP_SHARD`, read by the test:
   # every fourth command each, the first also the rest of the test) and the oracles are a job of their own, so that no job runs for
   # longer than the oracle of a plan (21 minutes on Windows), where the four tests together on one runner took 69.
-  # shared-key is the key the matrix job above has on its own (`key: fast`, and the job's name): these jobs restore its cache and never
+  # shared-key is the key the matrix's core job above has on its own (`key: fast-core`, and the job's name): these jobs restore its cache and never
   # save one, so the repository's 10 GB of caches don't hold a second Linux build.
   sweeps:
     name: Linux (hostile sweep ${{ matrix.shard }} of 4)
@@ -194,7 +197,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: fast-check
+          shared-key: fast-core-check
           save-if: false
 
       - name: Test
@@ -217,7 +220,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: fast-check
+          shared-key: fast-core-check
           save-if: false
 
       - name: Test
@@ -240,7 +243,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: fast-check
+          shared-key: fast-core-check
           save-if: false
 
       - name: Clippy
