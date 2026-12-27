@@ -20,6 +20,8 @@ concurrency:
 jobs:
   image:
     name: Image
+    # Not on a fork, whose main is brought up to date for its CI (docs/areas/merging.md): the image is the live website's.
+    if: github.repository == 'IPedrax/BIMCraft'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:

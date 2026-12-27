@@ -132,7 +132,8 @@ jobs:
         with:
           # `fast` is the settings of ci/fast-build.toml (a change of them does not change the key by itself).
           key: ${{ matrix.cache }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # A fork has 10 GB of its own: its branches save too, so a second run of one there is quick (docs/areas/merging.md).
+          save-if: ${{ github.ref == 'refs/heads/main' || github.repository != 'IPedrax/BIMCraft' }}
           cache-on-failure: true
 
       - name: Format
